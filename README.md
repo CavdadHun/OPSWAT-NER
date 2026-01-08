@@ -214,4 +214,8 @@ This project is for educational purposes (hiring assignment).
 Data Scientist Candidate Viktor Becz 
 
 
+<<<<<<< HEAD
 **Questions?** Check the inline comments in `NER_Main_pipeline.py` for detailed explanations of each function.
+=======
+**Questions?** Check the inline comments in `NER_Main_pipeline.py` for detailed explanations of each function.
+>>>>>>> 71b6c24fac2829f93be343aece4491d2357897d5
