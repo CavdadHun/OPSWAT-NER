@@ -79,10 +79,10 @@ set_seed(42)
 # ============================================================================
 
 class NERConfig:
-    """
-    Centralized configuration for NER pipeline.
-    Easily adjustable for different experiments.
-    """
+    # ===========================================================================
+    #Centralized configuration for NER pipeline.
+    #Easily adjustable for different experiments.
+    # ===========================================================================
     
     # ========== DATASET SETTINGS ==========
     DATASET_NAME = "conll2003"
@@ -105,7 +105,7 @@ class NERConfig:
     
     # ========== TRAINING HYPERPARAMETERS ==========
     LEARNING_RATE = 2e-5
-    BATCH_SIZE = 4                    # As requested
+    BATCH_SIZE = 4                    # As baseline due to limited GPU memory on laptop
     NUM_EPOCHS = 3
     WEIGHT_DECAY = 0.01
     WARMUP_RATIO = 0.1                # 10% warmup steps
@@ -130,18 +130,24 @@ class NERConfig:
     
     # ========== ENTITY LABELS (CoNLL-2003) ==========
     # IOB2 format: B-X (Begin), I-X (Inside), O (Outside)
-    LABEL_LIST = [
-        'O',           # Outside any entity
-        'B-PER',       # Begin Person
-        'I-PER',       # Inside Person
-        'B-ORG',       # Begin Organization
-        'I-ORG',       # Inside Organization
-        'B-LOC',       # Begin Location
-        'I-LOC',       # Inside Location
-        'B-MISC',      # Begin Miscellaneous
-        'I-MISC'       # Inside Miscellaneous
-    ]
+    # UPDATED: Use correct dataset name
+    DATASET_NAME = "lhoestq/conll2003"  # Changed from "conll2003"
     
+    # Labels (CoNLL-2003 IOB2 format)
+    # Dataset label mapping (lhoestq/conll2003 format)
+    DATASET_ID2LABEL = {
+        0: "O",
+        1: "B-PER",
+        2: "I-PER",
+        3: "B-ORG",
+        4: "I-ORG",
+        5: "B-LOC",
+        6: "I-LOC",
+        7: "B-MISC",
+        8: "I-MISC",
+    }
+    
+    LABEL_LIST = list(DATASET_ID2LABEL.values())
     NUM_LABELS = len(LABEL_LIST)
     LABEL2ID = {label: i for i, label in enumerate(LABEL_LIST)}
     ID2LABEL = {i: label for i, label in enumerate(LABEL_LIST)}
@@ -234,46 +240,46 @@ if __name__ == "__main__":
 # ============================================================================
 
 def load_conll2003_data():
-    """
-    Load CoNLL-2003 dataset from Hugging Face.
+    #Load and subset CoNLL-2003 dataset.#
+    print("\n Loading CoNLL-2003...")
+    dataset = load_dataset(NERConfig.DATASET_NAME)
     
-    Returns:
-        tuple: (train_dataset, validation_dataset, test_dataset)
-    """
-    print("\n Loading CoNLL-2003 dataset from Hugging Face...")
+    # ADDED: Remap labels for compatibility
+    print(" Remapping dataset labels...")
+    dataset = dataset.map(remap_dataset_labels)
     
-    try:
-        # Load the dataset
-        dataset = load_dataset(NERConfig.DATASET_NAME)
-        
-        print(" Dataset loaded successfully!")
-        print(f"\n Original Dataset Sizes:")
-        print(f"  - Train: {len(dataset['train'])} samples")
-        print(f"  - Validation: {len(dataset['validation'])} samples")
-        print(f"  - Test: {len(dataset['test'])} samples")
-        
-        # Subset the data based on config
-        train_data = dataset['train']
-        val_data = dataset['validation']
-        test_data = dataset['test']
-        
-        if NERConfig.TRAIN_SIZE:
-            train_data = train_data.select(range(min(NERConfig.TRAIN_SIZE, len(train_data))))
-            print(f"\n  Subsetted train data to: {len(train_data)} samples")
-        
-        if NERConfig.VALIDATION_SIZE:
-            val_data = val_data.select(range(min(NERConfig.VALIDATION_SIZE, len(val_data))))
-            print(f"  Subsetted validation data to: {len(val_data)} samples")
-        
-        if NERConfig.TEST_SIZE:
-            test_data = test_data.select(range(min(NERConfig.TEST_SIZE, len(test_data))))
-            print(f"  Subsetted test data to: {len(test_data)} samples")
-        
-        return train_data, val_data, test_data
+    train_data = dataset['train']
+    val_data = dataset['validation']
+    test_data = dataset['test']
     
-    except Exception as e:
-        print(f"!!!! Error loading dataset: {str(e)}")
-        raise
+    if NERConfig.TRAIN_SIZE:
+        train_dataset = train_dataset.select(range(NERConfig.TRAIN_SIZE))
+    if NERConfig.VALIDATION_SIZE:
+        val_dataset = val_dataset.select(range(NERConfig.VALIDATION_SIZE))
+    if NERConfig.TEST_SIZE:
+        test_dataset = test_dataset.select(range(NERConfig.TEST_SIZE))
+    
+    print(f"Train samples: {len(train_dataset)}")
+    print(f"Validation samples: {len(val_dataset)}")
+    print(f"Test samples: {len(test_dataset)}")
+    
+    return train_dataset, val_dataset, test_dataset
+
+def remap_dataset_labels(dataset):
+    # ===========================================================================
+    # Remap dataset labels to match model's expected label IDs.
+    # Required because lhoestq/conll2003 has different label IDs than original, which is not available anymore.
+    # ===========================================================================
+    def remap_labels(example):
+        # Map dataset's ner_tags to our standard label format
+        example["labels"] = [
+            model_label2id[dataset_id2label[tag]]
+        for tag in example["ner_tags"]  
+        ]
+        return example
+    
+    return dataset.map(remap_labels)
+
 
 def explore_dataset(dataset, split_name="train", num_examples=3):
     #
@@ -471,7 +477,9 @@ def tokenize_and_align_labels(examples, tokenizer):
     labels = []
     
     # Process each example in the batch
-    for i, label in enumerate(examples['ner_tags']):
+    # CHANGED: Use 'labels' instead of 'ner_tags' (after remapping)
+    label_field = 'labels' if 'labels' in examples else 'ner_tags'
+    for i, label in enumerate(examples[label_field]):
         # word_ids maps each token to its original word index
         # Special tokens get None
         # Example: [None, 0, 1, 1, 2, None] means:
@@ -1326,24 +1334,23 @@ def evaluate_baseline_model(test_dataset):
     print(f"Baseline model: {NERConfig.BASELINE_MODEL}")
     
     # Load baseline tokenizer and preprocess test data
+    baseline_model = AutoModelForTokenClassification.from_pretrained(NERConfig.BASELINE_MODEL)
     baseline_tokenizer = AutoTokenizer.from_pretrained(NERConfig.BASELINE_MODEL)
+    baseline_config = AutoConfig.from_pretrained(NERConfig.BASELINE_MODEL)
     
-    print(f"\n Preprocessing test data with baseline tokenizer...")
-    tokenized_test = test_dataset.map(
-        lambda x: tokenize_and_align_labels(x, baseline_tokenizer),
-        batched=True,
-        remove_columns=test_dataset.column_names,
-        desc="Tokenizing test for baseline"
-    )
+    # ADDED: Get model's label mapping
+    model_label2id = {v: k for k, v in baseline_config.id2label.items()}
     
-    # Evaluate
-    results = evaluate_model_on_test(
-        NERConfig.BASELINE_MODEL,
-        tokenized_test,
-        model_name="baseline"
-    )
+    # ADDED: Remap dataset labels to model's expected IDs
+    def remap_for_baseline(example):
+        example["labels"] = [
+            model_label2id[NERConfig.DATASET_ID2LABEL[tag]]
+            for tag in example["ner_tags"]
+        ]
+        return example
     
-    return results
+    # Apply remapping
+    remapped_test = test_dataset.map(remap_for_baseline)
 
 def evaluate_all_trained_models(training_results, test_dataset):
     # ==========================================================================
